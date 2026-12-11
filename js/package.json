@@ -1,0 +1,58 @@
+{
+  "name": "@wowrouter/sdk",
+  "version": "0.1.0",
+  "description": "Official TypeScript SDK for the WowRouter hosted AI gateway",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/foisalislambd/wowrouter-sdk.git",
+    "directory": "js"
+  },
+  "homepage": "https://wowrouter.org/docs",
+  "bugs": {
+    "url": "https://github.com/foisalislambd/wowrouter-sdk/issues"
+  },
+  "keywords": [
+    "wowrouter",
+    "openai",
+    "llm",
+    "ai",
+    "sdk"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json','{\\\"type\\\":\\\"commonjs\\\"}\\n')\"",
+    "typecheck": "tsc -p tsconfig.esm.json --noEmit && tsc -p tsconfig.examples.json --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "npm run build && node --test tests/*.test.mjs tests/*.test.cjs",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.3.8",
+    "@types/node": "22.19.3",
+    "typescript": "5.9.3"
+  }
+}
