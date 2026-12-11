@@ -1,0 +1,36 @@
+name: Bug report
+description: A bug in the JavaScript, Python, or Go SDK
+title: "[bug] "
+labels: []
+body:
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - JavaScript (@wowrouter/sdk)
+        - Python (wowrouter)
+        - Go
+        - Release / CI
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SDK version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the request id (X-Request-Id) if the gateway returned one. Do not paste API keys.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
