@@ -10,9 +10,14 @@ permissions:
   packages: write
 
 jobs:
-  release:
+  # npm trusted publishing is configured with no GitHub environment.
+  # This job must not set `environment:`, or the OIDC subject will not match.
+  npm:
+    name: npm and GitHub Packages
     runs-on: ubuntu-latest
-    environment: pypi
+    outputs:
+      publish: ${{ steps.ver.outputs.publish }}
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,7 +26,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          registry-url: "https://registry.npmjs.org"
+          # Do not set registry-url. It writes an empty _authToken line, which stops npm from using OIDC.
 
       - uses: actions/setup-python@v5
         with:
@@ -66,9 +71,11 @@ jobs:
           tag_ver="$(git tag -l 'v*' | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
           if [[ -z "${tag_ver}" ]]; then tag_ver="0.0.0"; fi
 
-          echo "npm=${npm_ver}" >> "$GITHUB_OUTPUT"
-          echo "pypi=${pypi_ver}" >> "$GITHUB_OUTPUT"
-          echo "tag=${tag_ver}" >> "$GITHUB_OUTPUT"
+          {
+            echo "npm=${npm_ver}"
+            echo "pypi=${pypi_ver}"
+            echo "tag=${tag_ver}"
+          } >> "$GITHUB_OUTPUT"
 
           downgrade=false
           ahead=false
@@ -96,18 +103,26 @@ jobs:
           python -m pip install build
           python -m build python
 
+      - name: Install npm for trusted publishing
+        if: steps.ver.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          npm install -g npm@latest
+          ver="$(npm --version)"
+          echo "node $(node --version)"
+          echo "npm ${ver}"
+          node -e 'const v=process.argv[1].split(".").map(Number); if(!(v[0]>11||(v[0]===11&&(v[1]>5||(v[1]===5&&v[2]>=1))))){console.error("npm "+process.argv[1]+" is older than 11.5.1"); process.exit(1)} const n=process.versions.node.split(".").map(Number); if(!(n[0]>22||(n[0]===22&&n[1]>=14))){console.error("Node "+process.version+" is older than 22.14.0"); process.exit(1)}' "$ver"
+
       - name: Publish to npm
         if: steps.ver.outputs.publish == 'true'
         working-directory: js
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           VERSION="${{ steps.ver.outputs.version }}"
           if npm view "@wowrouter/sdk@${VERSION}" version >/dev/null 2>&1; then
             echo "::notice::npm @wowrouter/sdk@${VERSION} already exists. Skipping npm."
           else
-            npm publish --provenance --access public
+            npm publish --provenance --access public --registry https://registry.npmjs.org
           fi
 
       - name: Publish to GitHub Packages
@@ -129,34 +144,41 @@ jobs:
           EOF
           npm publish --access public --ignore-scripts
 
-      - name: Publish to PyPI (trusted publishing)
-        id: pypi_oidc
+      - name: Upload Python distributions
         if: steps.ver.outputs.publish == 'true'
-        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: python/dist/*
+          if-no-files-found: error
+
+  # PyPI trusted publishing requires the `pypi` environment on this job.
+  release:
+    name: PyPI and GitHub Release
+    needs: npm
+    if: needs.npm.result == 'success' && needs.npm.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: python/dist
+
+      - name: Publish to PyPI (trusted publishing)
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: python/dist
           skip-existing: true
           attestations: false
 
-      - name: Publish to PyPI (API token fallback)
-        if: steps.ver.outputs.publish == 'true' && steps.pypi_oidc.outcome == 'failure'
-        env:
-          TWINE_USERNAME: __token__
-          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${TWINE_PASSWORD}" ]]; then
-            echo "PyPI trusted publishing failed and PYPI_API_TOKEN is not set. See RELEASING.md." >&2
-            exit 1
-          fi
-          python -m pip install twine
-          python -m twine upload python/dist/* --skip-existing
-
       - name: Tag and GitHub Release
-        if: steps.ver.outputs.publish == 'true'
         env:
-          VERSION: ${{ steps.ver.outputs.version }}
+          VERSION: ${{ needs.npm.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -176,11 +198,10 @@ jobs:
           fi
 
       - name: GitHub Release with Python artifacts
-        if: steps.ver.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.ver.outputs.version }}
-          name: v${{ steps.ver.outputs.version }}
+          tag_name: v${{ needs.npm.outputs.version }}
+          name: v${{ needs.npm.outputs.version }}
           generate_release_notes: true
           files: python/dist/*
           fail_on_unmatched_files: true

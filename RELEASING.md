@@ -19,25 +19,33 @@ When a publish does run, each destination is checked on its own. A destination t
 Order of operations:
 
 1. Write `VERSION.md` into `js/package.json` and `python/src/wowrouter/_version.py`.
-2. Build the npm package, then publish `@wowrouter/sdk` to npm with provenance.
-3. Publish the same tarball contents to GitHub Packages as `@foisalislambd/wowrouter-sdk`.
-4. Build the Python sdist and wheel and upload them to PyPI.
-5. Create git tags `vX.Y.Z` and `go/vX.Y.Z` (skip a tag that already exists).
-6. Create or update the GitHub Release for `vX.Y.Z` with generated notes and the Python artifacts attached.
+2. Build the npm package and the Python sdist and wheel.
+3. Publish `@wowrouter/sdk` to npm with provenance.
+4. Publish the same tarball contents to GitHub Packages as `@foisalislambd/wowrouter-sdk`.
+5. Upload the Python distributions to PyPI.
+6. Create git tags `vX.Y.Z` and `go/vX.Y.Z` (skip a tag that already exists).
+7. Create or update the GitHub Release for `vX.Y.Z` with generated notes and the Python artifacts attached.
 
 Go has no separate registry upload. `go get github.com/foisalislambd/wowrouter-sdk/go@vX.Y.Z` resolves the `go/vX.Y.Z` tag.
 
-## Secrets and one-time setup
+npm and PyPI are separate jobs. A GitHub Actions job has one OIDC subject. npm's trusted publisher has no environment, so the npm job must not set `environment:`. PyPI's trusted publisher expects the `pypi` environment, so only that job sets `environment: pypi`. Tags and the GitHub Release run after the PyPI upload succeeds. If either publish fails, the workflow fails and does not create tags.
 
-### npm (`NPM_TOKEN`)
+## Trusted publishing
 
-The npm org `wowrouter` already exists. Create a granular access token (or an automation token) that can publish `@wowrouter/sdk`.
+No registry tokens are required. To release, bump `VERSION.md` and merge to `main`.
 
-1. npm → Access Tokens → Granular Access Token.
-2. Packages and scopes: read and write for `@wowrouter/sdk`.
-3. In this GitHub repository → Settings → Secrets and variables → Actions, create a repository secret named `NPM_TOKEN`.
+### npm
 
-The workflow runs `npm publish --provenance --access public`. Provenance requires the public GitHub Actions workflow; no extra secret is required for that. The token is not used for GitHub Packages.
+Publishing uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) (OIDC) for `@wowrouter/sdk`:
+
+- Owner: `foisalislambd`
+- Repository: `wowrouter-sdk`
+- Workflow filename: `release.yml`
+- Environment: none
+
+The npm job uses Node 22 and installs `npm@latest` before publishing. Trusted publishing needs npm 11.5.1 or newer and Node 22.14.0 or newer. Node 22's bundled npm is older than that, so the job upgrades npm and refuses to publish if the installed CLI is still too old.
+
+The publish command is `npm publish --provenance --access public` against `https://registry.npmjs.org`. The step does not set an auth token. `actions/setup-node` is not given `registry-url`, because that option writes an `_authToken` line. An empty token makes npm skip OIDC and fail authentication.
 
 ### GitHub Packages
 
@@ -49,21 +57,18 @@ After the first publish, the package appears under the repository Packages tab. 
 npm config set @foisalislambd:registry https://npm.pkg.github.com
 ```
 
-### PyPI (trusted publishing, token fallback)
+### PyPI
 
-Preferred: [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/).
+Publishing uses [PyPI trusted publishing](https://docs.pypi.org/trusted-publishers/) for `wowrouter`:
 
-1. Create a GitHub Environment named `pypi` on this repository (Settings → Environments). Leave required reviewers off unless you want a manual gate. The release job targets that environment so the OIDC subject is stable.
-2. On PyPI, add a pending publisher (the project does not need to exist yet) or a publisher on the existing `wowrouter` project:
-   - Owner: `foisalislambd`
-   - Repository: `wowrouter-sdk`
-   - Workflow name: `release.yml`
-   - Environment name: `pypi`
-3. The workflow requests `id-token: write` and calls `pypa/gh-action-pypi-publish` with `skip-existing: true`.
+- Owner: `foisalislambd`
+- Repository: `wowrouter-sdk`
+- Workflow name: `release.yml`
+- Environment name: `pypi`
 
-Fallback: if trusted publishing fails, the job uploads with Twine when the repository secret `PYPI_API_TOKEN` is set (`TWINE_USERNAME=__token__`). Create that token on PyPI → Account settings → API tokens, scoped to the `wowrouter` project once it exists. If trusted publishing fails and `PYPI_API_TOKEN` is empty, the release job fails.
+Create a GitHub Environment named `pypi` (Settings → Environments) if it does not already exist. Leave required reviewers off unless you want a manual gate. The PyPI job sets `environment: pypi` so the OIDC subject stays stable.
 
-You do not need `PYPI_API_TOKEN` when the trusted publisher is configured.
+The workflow requests `id-token: write` and calls `pypa/gh-action-pypi-publish` with `skip-existing: true`. A failed upload fails the job. There is no token fallback.
 
 ### Tags and releases
 
